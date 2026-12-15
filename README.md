@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="icon.png" alt="" width="96" height="96">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="icon.png">
+  <source media="(prefers-color-scheme: light)" srcset="icon-light-mode.png">
+  <img src="icon-light-mode.png" alt="" width="96" height="96">
+</picture>
 
 # IndexedDB File Explorer
 

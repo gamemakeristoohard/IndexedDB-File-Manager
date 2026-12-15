@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <rect width="256" height="256" fill="white"/>
+      <!-- tier separators -->
+      <path d="M0 46 Q106 118 212 46" fill="none" stroke="black" stroke-width="8"/>
+      <path d="M0 92 Q106 164 212 92" fill="none" stroke="black" stroke-width="8"/>
+      <path d="M0 144 Q106 216 212 144" fill="none" stroke="black" stroke-width="8"/>
+      <!-- LEDs -->
+      <circle cx="42" cy="96" r="6" fill="black"/><circle cx="60" cy="102" r="6" fill="black"/>
+      <circle cx="42" cy="148" r="6" fill="black"/><circle cx="60" cy="154" r="6" fill="black"/>
+      <circle cx="42" cy="200" r="6" fill="black"/><circle cx="60" cy="206" r="6" fill="black"/>
+      <!-- gap around folder -->
+      <path d="M112 130 h44 l12 14 h68 a10 10 0 0 1 10 10 v80 a10 10 0 0 1 -10 10 h-114 a10 10 0 0 1 -10 -10 v-94 a10 10 0 0 1 10 -10z" fill="black" stroke="black" stroke-width="20" stroke-linejoin="round"/>
+    </mask>
+    <mask id="f" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <rect width="256" height="256" fill="white"/>
+      <path d="M102 168 h144" stroke="black" stroke-width="8"/>
+    </mask>
+  </defs>
+  <g fill="#1f2328">
+    <g mask="url(#m)">
+      <ellipse cx="106" cy="42" rx="84" ry="26"/>
+      <path d="M22 42 v176 a84 26 0 0 0 168 0 v-176z"/>
+    </g>
+    <!-- folder -->
+    <path mask="url(#f)" d="M112 130 h44 l12 14 h68 a10 10 0 0 1 10 10 v80 a10 10 0 0 1 -10 10 h-114 a10 10 0 0 1 -10 -10 v-94 a10 10 0 0 1 10 -10z"/>
+  </g>
+</svg>
