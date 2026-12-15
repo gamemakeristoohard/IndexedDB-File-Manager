@@ -10,13 +10,15 @@ Browse, back up, restore and mod the files that web games keep in IndexedDB,
 straight from the browser. Built for BrowserFS games and web ports, and it
 handles any other IndexedDB data too.
 
-[![Live demo](https://img.shields.io/badge/live_demo-open-1f74d6?style=for-the-badge)](https://recompguys.github.io/)
+[![Live demo](https://img.shields.io/badge/live_demo-open-1f74d6?style=for-the-badge)](https://gamemakeristoohard.github.io/IndexedDB-File-Manager/)
 ![No build step](https://img.shields.io/badge/no_build_step-drop_in-2e7d32?style=for-the-badge)
 ![BrowserFS compatible](https://img.shields.io/badge/BrowserFS-compatible-e0a526?style=for-the-badge)
+[![GitHub stars](https://img.shields.io/github/stars/gamemakeristoohard/IndexedDB-File-Manager?style=for-the-badge&logo=github)](https://github.com/gamemakeristoohard/IndexedDB-File-Manager/stargazers)
 
-[Live demo](https://recompguys.github.io/) ·
+[Live demo](https://gamemakeristoohard.github.io/IndexedDB-File-Manager/) ·
 [Features](#-features) ·
 [Add it to your game site](#-add-it-to-your-game-site) ·
+[Source](https://github.com/gamemakeristoohard/IndexedDB-File-Manager) ·
 [FAQ](#-faq)
 
 <img src="screenshot.png" alt="The file manager showing a game's save folder" width="820">
@@ -99,8 +101,14 @@ you host next to your games: one folder to copy, one link to add.
 
 ## 🚀 Add it to your game site
 
-**1. Copy the files** into a folder on the same site as your games, for example
-`/files/`:
+**1. Get the code** and copy it into a folder on the same site as your games,
+for example `/files/`:
+
+```sh
+git clone https://github.com/gamemakeristoohard/IndexedDB-File-Manager.git files
+```
+
+These are the files the page needs:
 
 ```
 index.html  filemanager.html  manifest.json  icon.png  css/  js/
@@ -222,6 +230,8 @@ by the file manager.
 
 <div align="center">
 
-**If this saved your saves, give it a ⭐**
+**If this saved your saves, [give it a ⭐](https://github.com/gamemakeristoohard/IndexedDB-File-Manager)**
+
+[Report a bug or request a feature](https://github.com/gamemakeristoohard/IndexedDB-File-Manager/issues)
 
 </div>
