@@ -38,12 +38,24 @@ export async function databaseExists(name) {
   return (await indexedDB.databases()).some((d) => d.name === name);
 }
 
-function openRaw(name, version, upgrade) {
+/**
+ * Opens a database. With `mustExist`, a database that does not exist yet is
+ * not created (its creation is aborted); this rejects with code 'ENOENT'.
+ */
+function openRaw(name, version, upgrade, { mustExist = false } = {}) {
   return new Promise((resolve, reject) => {
+    let missing = false;
     const r = version ? indexedDB.open(name, version) : indexedDB.open(name);
-    r.onupgradeneeded = () => upgrade && upgrade(r.result, r.transaction);
+    r.onupgradeneeded = (ev) => {
+      if (mustExist && ev.oldVersion === 0) { missing = true; r.transaction.abort(); return; }
+      if (upgrade) upgrade(r.result, r.transaction);
+    };
     r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
+    r.onerror = (ev) => {
+      ev.preventDefault();
+      if (missing) reject(Object.assign(new Error(`There is no database "${name}".`), { code: 'ENOENT' }));
+      else reject(r.error);
+    };
     r.onblocked = () => reject(new Error(
       `"${name}" is open in another tab or app. Close it there and try again.`));
   });
@@ -59,7 +71,7 @@ export async function openStore(dbName, storeName, { create = false, onClose } =
   // (indexedDB.open(name, 1)); a later version would make BrowserFS fail.
   let db = create && !(await databaseExists(dbName))
     ? await openRaw(dbName, 1, (d) => d.createObjectStore(storeName))
-    : await openRaw(dbName);
+    : await openRaw(dbName, undefined, null, { mustExist: !create });
   if (!db.objectStoreNames.contains(storeName)) {
     if (!create) { db.close(); throw new Error(`Database "${dbName}" has no store "${storeName}".`); }
     const v = db.version + 1;

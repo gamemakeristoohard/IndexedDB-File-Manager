@@ -1,7 +1,8 @@
 import { listDatabases, hasDatabaseList, databaseExists, openStore, deleteDatabase, deleteObjectStore } from './idb.js';
 import { Volume, detectFormat, joinPath, dirname, basename, splitPath, validateName, uniqueName } from './bfs.js';
 import { RawStore, valueToBlob, toJSON } from './raw.js';
-import { ZipWriter } from './zip.js';
+import { zipBuilder } from './zip.js';
+import { checkFeatures, unseenMissing, markSeen } from './features.js';
 
 const DEFAULT_NAME = 'file_sandbox';
 const $ = (sel) => document.querySelector(sel);
@@ -99,13 +100,18 @@ function saveBlob(blob, name) {
 
 // -------------------------------------------------------------- toasts ----
 
-function toast(title, { type = '', detail = '', timeout = 4000, progress = false, onCancel } = {}) {
+function toast(title, { type = '', detail = '', timeout = 4000, progress = false, onCancel, action } = {}) {
   const t = el('div', { className: `toast ${type ? 'toast--' + type : ''}` });
   const close = el('button', { textContent: '×', title: onCancel ? 'Cancel' : 'Close', ariaLabel: onCancel ? 'Cancel' : 'Close' });
   const head = el('div', { className: 'toast__title' }, el('span', { textContent: title }), close);
   const d = el('div', { className: 'toast__detail', textContent: detail });
   const bar = progress ? el('progress', { max: 1, value: 0 }) : null;
   t.append(head, d, bar || '');
+  if (action) {
+    const b = el('button', { type: 'button', className: 'btn btn--primary toast__action', textContent: action.label });
+    b.onclick = () => { api.remove(); action.run(); };
+    t.append(b);
+  }
   $('#toasts').append(t);
   let timer;
   const api = {
@@ -130,7 +136,7 @@ const fail = (e, title = 'Something went wrong') => toast(title, { type: 'error'
  * Shows a modal. Resolves with { button, value, checked } or null on cancel.
  * buttons: [{ id, label, kind }]; the last one is the default (Enter).
  */
-function ask({ title, message = '', input, checkbox, buttons = [{ id: 'ok', label: 'OK', kind: 'primary' }], validate }) {
+function ask({ title, message = '', input, checkbox, buttons = [{ id: 'ok', label: 'OK', kind: 'primary' }], validate, cancel: showCancel = true }) {
   const dlg = $('#dialog');
   dlg.replaceChildren();
   const form = el('form', { method: 'dialog' });
@@ -148,7 +154,7 @@ function ask({ title, message = '', input, checkbox, buttons = [{ id: 'ok', labe
   }
   const actions = el('div', { className: 'actions' });
   const cancel = el('button', { type: 'button', className: 'btn', textContent: 'Cancel' });
-  actions.append(cancel);
+  if (showCancel) actions.append(cancel);
   for (const b of buttons) {
     actions.append(el('button', { type: 'submit', value: b.id, className: `btn ${b.kind ? 'btn--' + b.kind : ''}`, textContent: b.label }));
   }
@@ -314,7 +320,7 @@ async function openTarget(dbName, storeName, { create = false, path = '/' } = {}
   } catch (e) {
     state.mode = 'error';
     state.error = errMsg(e);
-    if (/has no store/.test(state.error)) state.mode = 'missing';
+    if (/has no store/.test(state.error) || e.code === 'ENOENT') state.mode = 'missing';
     renderDbs();
     render();
   }
@@ -745,6 +751,64 @@ function downloadName(e, blob) {
   return safe + (blob.type === 'application/json' ? '.json' : blob.type === 'text/plain' ? '.txt' : '');
 }
 
+// ZIPs at least this big offer to stream straight to a file on disk.
+const settings = { diskZipMin: 512 * 2 ** 20, memoryZipWarn: 2 * 2 ** 30 };
+const canSaveToDisk = () => typeof window.showSaveFilePicker === 'function';
+
+/** Collects the archive in memory, then downloads it as one Blob. */
+function memorySink(name) {
+  const parts = [];
+  return {
+    write: async (p) => { parts.push(...p); },
+    close: async () => saveBlob(new Blob(parts, { type: 'application/zip' }), name),
+    abort: async () => { parts.length = 0; },
+    label: 'ZIP ready',
+  };
+}
+
+/** Writes the archive to a file the user picked, as it is built. */
+async function diskSink(handle) {
+  const w = await handle.createWritable();
+  return {
+    write: async (p) => { for (const part of p) await w.write(part); },
+    close: () => w.close(),
+    abort: () => w.abort().catch(() => {}),
+    label: `Saved ${handle.name}`,
+  };
+}
+
+/** Picks where a ZIP of `total` bytes goes: memory, or a file on disk. */
+async function chooseSink(name, total) {
+  if (total >= settings.diskZipMin && canSaveToDisk()) {
+    const r = await ask({
+      title: `Save this ${formatSize(total)} ZIP to disk?`,
+      message: 'Large ZIPs can be written straight to a file while they are built, so they never have to fit in memory.',
+      buttons: [{ id: 'memory', label: 'Download normally' }, { id: 'disk', label: 'Choose where to save', kind: 'primary' }],
+    });
+    if (!r) return null;
+    if (r.button === 'disk') {
+      try {
+        const handle = await window.showSaveFilePicker({
+          suggestedName: name,
+          types: [{ description: 'ZIP archive', accept: { 'application/zip': ['.zip'] } }],
+        });
+        return diskSink(handle);
+      } catch (e) {
+        if (e.name === 'AbortError') return null;
+        throw e;
+      }
+    }
+  } else if (total >= settings.memoryZipWarn) {
+    const r = await ask({
+      title: `This ZIP is ${formatSize(total)}`,
+      message: 'This browser has to hold the whole ZIP in memory before saving it, and may run out. Chrome and Edge can save large ZIPs straight to disk instead.',
+      buttons: [{ id: 'go', label: 'Download anyway', kind: 'primary' }],
+    });
+    if (!r) return null;
+  }
+  return memorySink(name);
+}
+
 async function download() {
   const sel = selectedEntries();
   if (!sel.length) return;
@@ -752,47 +816,65 @@ async function download() {
     try { const blob = await readEntry(sel[0]); saveBlob(blob, downloadName(sel[0], blob)); } catch (e) { fail(e, 'Download failed'); }
     return;
   }
-  let cancelled = false;
-  const t = toast('Preparing ZIP…', { progress: true, onCancel: () => { cancelled = true; } });
+  const base = sel.length === 1 ? sel[0].name : (isFs() && state.cwd !== '/' ? basename(state.cwd) : state.storeName);
+  let sink = null, zip = null, t = null, cancelled = false;
   try {
-    const zip = new ZipWriter();
-    const used = new Set();
+    // What goes in, grouped so each group is read in one transaction.
+    let groups, total;
     if (isFs()) {
       const items = await state.vol.tree(sel.map((e) => e.path));
-      const total = items.reduce((s, i) => s + (i.isDir ? 0 : i.size), 0) || 1;
-      const groups = batches(items, (i) => (i.isDir ? 0 : i.size));
-      const read = (g) => state.vol.readData(g.filter((i) => !i.isDir).map((i) => i.id));
-      let done = 0, next = groups.length ? read(groups[0]) : null;
-      for (let g = 0; g < groups.length; g++) {
-        const data = await next;
-        if (cancelled) return;
-        next = g + 1 < groups.length ? read(groups[g + 1]) : null; // read ahead while zipping
-        let j = 0;
-        for (const it of groups[g]) {
-          if (it.isDir) { zip.add(it.rel, null, it.mtime); continue; }
-          zip.add(it.rel, data[j++], it.mtime);
-          done += it.size;
-        }
-        t.update({ value: done / total, detail: groups[g][groups[g].length - 1].rel });
-      }
+      total = items.reduce((s, i) => s + (i.isDir ? 0 : i.size), 0);
+      groups = batches(items, (i) => (i.isDir ? 0 : i.size));
     } else {
-      let i = 0;
-      for (const e of sel) {
-        if (cancelled) return;
-        const blob = await readEntry(e);
-        let name = downloadName(e, blob);
-        while (used.has(name)) name = '_' + name;
-        used.add(name);
-        zip.add(name, new Uint8Array(await blob.arrayBuffer()), Date.now());
-        t.update({ value: ++i / sel.length, detail: name });
-      }
+      total = sel.reduce((s, e) => s + (e.size || 0), 0);
+      groups = batches(sel, (e) => e.size || 0, 32 * 2 ** 20, 200);
     }
-    const base = sel.length === 1 ? sel[0].name : (isFs() && state.cwd !== '/' ? basename(state.cwd) : state.storeName);
-    saveBlob(zip.toBlob(), `${base}.zip`);
-    t.finish('ZIP ready', { type: 'ok', detail: `${zip.count} entries` });
+    sink = await chooseSink(`${base}.zip`, total);
+    if (!sink) return;
+
+    t = toast('Preparing ZIP…', { progress: true, onCancel: () => { cancelled = true; } });
+    zip = zipBuilder();
+    const used = new Set();
+    const read = isFs()
+      ? async (g) => {
+        const data = await state.vol.readData(g.filter((i) => !i.isDir).map((i) => i.id));
+        let j = 0;
+        return g.map((it) => ({ name: it.rel, data: it.isDir ? null : data[j++], mtime: it.mtime }));
+      }
+      : async (g) => Promise.all(g.map(async (e) => {
+        const blob = await readEntry(e);
+        return { name: downloadName(e, blob), data: new Uint8Array(await blob.arrayBuffer()), mtime: Date.now() };
+      }));
+
+    let done = 0;
+    let next = groups.length ? read(groups[0]) : null;
+    for (let g = 0; g < groups.length; g++) {
+      const files = await next;
+      if (cancelled) break;
+      next = g + 1 < groups.length ? read(groups[g + 1]) : null; // read ahead while zipping
+      if (next) next.catch(() => {});
+      if (!isFs()) {
+        for (const f of files) {
+          while (used.has(f.name)) f.name = '_' + f.name;
+          used.add(f.name);
+        }
+      }
+      const bytes = files.reduce((s, f) => s + (f.data ? f.data.byteLength : 0), 0);
+      await sink.write(await zip.add(files)); // checksums are computed in the worker
+      done += bytes;
+      t.update({ value: total ? done / total : (g + 1) / groups.length, detail: files[files.length - 1].name });
+    }
+    if (cancelled) { await sink.abort(); return; }
+    await sink.write(await zip.end());
+    t.update({ detail: 'Saving…' });
+    await sink.close();
+    t.finish(sink.label, { type: 'ok', detail: `${zip.count} entries, ${formatSize(done)}` });
   } catch (e) {
-    t.remove();
+    if (sink) await sink.abort();
+    if (t) t.remove();
     fail(e, 'Download failed');
+  } finally {
+    if (zip) zip.close();
   }
 }
 
@@ -1227,6 +1309,52 @@ function wire() {
   window.addEventListener('blur', hideMenu);
 }
 
+// ------------------------------------------------- browser features ----
+
+const features = checkFeatures();
+
+function featureNotice() {
+  const missing = features.filter((f) => !f.ok);
+  return ask({
+    title: missing.length === 1 ? '1 feature is not available in this browser' : `${missing.length} features are not available in this browser`,
+    message: missing.map((f) => `• ${f.name}: ${f.missing}`).join('\n\n')
+      + '\n\nEverything works in current versions of Chrome and Edge.',
+    buttons: [{ id: 'ok', label: 'Got it', kind: 'primary' }],
+    cancel: false,
+  });
+}
+
+function setUpFeatures() {
+  const missing = features.filter((f) => !f.ok);
+  const note = $('#featureNote');
+  if (!missing.length) { note.hidden = true; return; }
+  const b = el('button', { type: 'button', className: 'linkbtn',
+    textContent: `${missing.length} feature${missing.length === 1 ? ' is' : 's are'} not available in this browser` });
+  b.onclick = () => featureNotice();
+  note.replaceChildren(b);
+  note.hidden = false;
+  // Show the notice once, and again only if a different feature goes missing.
+  if (unseenMissing(features).length) {
+    setTimeout(async () => {
+      if (document.querySelector('dialog[open]')) return;
+      markSeen(features); // recorded when shown, so it survives a quick reload
+      featureNotice();
+    }, 300);
+  }
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  navigator.serviceWorker.addEventListener('message', (ev) => {
+    if (ev.data && ev.data.type === 'updated') {
+      toast('A new version of the file manager is ready', {
+        timeout: 0, detail: 'Reload to use it.', action: { label: 'Reload', run: () => location.reload() },
+      });
+    }
+  });
+  navigator.serviceWorker.register('sw.js').catch(() => { /* offline use is optional */ });
+}
+
 // ---------------------------------------------------------------- start ----
 
 async function start() {
@@ -1240,6 +1368,8 @@ async function start() {
   try { last = JSON.parse(localStorage.getItem('idbfm:last')) || {}; } catch { /* ignore */ }
   const db = q.get('db') || last.db || DEFAULT_NAME;
   const store = q.get('store') || (q.get('db') ? q.get('db') : last.store) || DEFAULT_NAME;
+  setUpFeatures();
+  registerServiceWorker();
   const listing = refreshDbs(); // fills the sidebar in parallel
   renderStorage();
   await openTarget(db, store, { path: q.get('path') || '/' });
@@ -1249,4 +1379,4 @@ async function start() {
 start();
 
 // for tests and the console
-window.fileManager = { state, openTarget, refreshDbs, toJSON };
+window.fileManager = { state, settings, features, openTarget, refreshDbs, toJSON };

@@ -1,5 +1,7 @@
-// Minimal ZIP writer (stored, no compression) with UTF-8 names. Builds a Blob
-// from parts so file data is never copied into one big buffer.
+// Streaming ZIP writer (stored, no compression) with UTF-8 names and ZIP64 for
+// archives over 4 GB or 65,535 entries. It never holds the archive itself: each
+// add() returns the bytes to append, so they can go to a Blob or straight to a
+// file on disk. Runs in the zip worker (zip-worker.js) or on the main thread.
 
 // Slicing-by-8 tables: CRC_T[k*256 + b] advances the CRC over 8 bytes at a time.
 const CRC_T = (() => {
@@ -38,60 +40,159 @@ function dosTime(ms) {
   };
 }
 
-export class ZipWriter {
-  constructor() { this.parts = []; this.central = []; this.offset = 0; this.count = 0; }
+const U32 = 0xFFFFFFFF;
+const enc = new TextEncoder();
 
-  /** Adds a file (`data` is a Uint8Array) or, with `data` null, a folder. */
+export class ZipWriter {
+  constructor() { this.central = []; this.offset = 0; this.count = 0; }
+
+  /**
+   * Adds a file (`data` a Uint8Array) or, with `data` null, a folder.
+   * Returns the parts to append to the archive, in order.
+   */
   add(name, data, mtime) {
-    const isDir = data == null;
-    if (isDir && !name.endsWith('/')) name += '/';
-    const bytes = isDir ? new Uint8Array(0) : data;
-    if (this.offset + bytes.length > 0xFFFFFFFF) throw new Error('The ZIP would be over 4 GB.');
-    if (this.count >= 0xFFFF) throw new Error('A ZIP can hold at most 65535 entries.');
-    const nameBytes = new TextEncoder().encode(name);
-    const crc = isDir ? 0 : crc32(bytes);
+    if (data == null) return this.addEntry(name.endsWith('/') ? name : name + '/', 0, 0, mtime, true);
+    return [...this.addEntry(name, data.length, crc32(data), mtime, false), data];
+  }
+
+  /** Header parts for an entry whose `size` bytes the caller appends next. */
+  addEntry(name, size, crc, mtime, isDir = false) {
+    if (size >= U32) throw new Error('Files of 4 GB or more cannot be zipped.');
+    const nameBytes = enc.encode(name);
     const { time, date } = dosTime(mtime);
+    const offset = this.offset;
 
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(4, 20, true);
     local.setUint16(6, 0x0800, true); // UTF-8 names
-    local.setUint16(8, 0, true); // stored
     local.setUint16(10, time, true);
     local.setUint16(12, date, true);
     local.setUint32(14, crc, true);
-    local.setUint32(18, bytes.length, true);
-    local.setUint32(22, bytes.length, true);
+    local.setUint32(18, size, true);
+    local.setUint32(22, size, true);
     local.setUint16(26, nameBytes.length, true);
-    this.parts.push(local.buffer, nameBytes, bytes);
 
-    const cd = new DataView(new ArrayBuffer(46));
+    // Past 4 GB the offset moves into a ZIP64 extra field.
+    const big = offset >= U32;
+    const cd = new DataView(new ArrayBuffer(46 + nameBytes.length + (big ? 12 : 0)));
     cd.setUint32(0, 0x02014b50, true);
-    cd.setUint16(4, 20, true);
-    cd.setUint16(6, 20, true);
+    cd.setUint16(4, big ? 45 : 20, true);
+    cd.setUint16(6, big ? 45 : 20, true);
     cd.setUint16(8, 0x0800, true);
     cd.setUint16(12, time, true);
     cd.setUint16(14, date, true);
     cd.setUint32(16, crc, true);
-    cd.setUint32(20, bytes.length, true);
-    cd.setUint32(24, bytes.length, true);
+    cd.setUint32(20, size, true);
+    cd.setUint32(24, size, true);
     cd.setUint16(28, nameBytes.length, true);
+    cd.setUint16(30, big ? 12 : 0, true);
     cd.setUint32(38, isDir ? 0x10 : 0, true);
-    cd.setUint32(42, this.offset, true);
-    this.central.push(cd.buffer, nameBytes);
+    cd.setUint32(42, big ? U32 : offset, true);
+    new Uint8Array(cd.buffer, 46).set(nameBytes);
+    if (big) {
+      const x = 46 + nameBytes.length;
+      cd.setUint16(x, 0x0001, true);
+      cd.setUint16(x + 2, 8, true);
+      cd.setBigUint64(x + 4, BigInt(offset), true);
+    }
+    this.central.push(cd.buffer);
 
-    this.offset += 30 + nameBytes.length + bytes.length;
+    this.offset += 30 + nameBytes.length + size;
     this.count++;
+    return [local.buffer, nameBytes];
   }
 
-  toBlob() {
-    const size = this.central.reduce((s, p) => s + p.byteLength, 0);
+  /** The central directory and end records: the last parts of the archive. */
+  end() {
+    const cdOffset = this.offset;
+    const cdSize = this.central.reduce((s, p) => s + p.byteLength, 0);
+    const parts = [...this.central];
+    const zip64 = this.count >= 0xFFFF || cdOffset >= U32 || cdSize >= U32;
+    if (zip64) {
+      const rec = new DataView(new ArrayBuffer(56 + 20));
+      rec.setUint32(0, 0x06064b50, true);
+      rec.setBigUint64(4, 44n, true);
+      rec.setUint16(12, 45, true);
+      rec.setUint16(14, 45, true);
+      rec.setBigUint64(24, BigInt(this.count), true);
+      rec.setBigUint64(32, BigInt(this.count), true);
+      rec.setBigUint64(40, BigInt(cdSize), true);
+      rec.setBigUint64(48, BigInt(cdOffset), true);
+      rec.setUint32(56, 0x07064b50, true); // locator
+      rec.setBigUint64(64, BigInt(cdOffset + cdSize), true);
+      rec.setUint32(72, 1, true);
+      parts.push(rec.buffer);
+    }
     const end = new DataView(new ArrayBuffer(22));
     end.setUint32(0, 0x06054b50, true);
-    end.setUint16(8, this.count, true);
-    end.setUint16(10, this.count, true);
-    end.setUint32(12, size, true);
-    end.setUint32(16, this.offset, true);
-    return new Blob([...this.parts, ...this.central, end.buffer], { type: 'application/zip' });
+    end.setUint16(8, Math.min(this.count, 0xFFFF), true);
+    end.setUint16(10, Math.min(this.count, 0xFFFF), true);
+    end.setUint32(12, Math.min(cdSize, U32), true);
+    end.setUint32(16, Math.min(cdOffset, U32), true);
+    parts.push(end.buffer);
+    this.central = [];
+    return parts;
   }
+}
+
+/**
+ * Builds a ZIP off the main thread. `add(files)` takes [{ name, data, mtime }]
+ * (data null for a folder), hands the data to a worker without copying, and
+ * resolves with the archive parts to append. Falls back to the main thread
+ * where module workers are unavailable.
+ */
+export function zipBuilder() {
+  let worker = null;
+  try { worker = new Worker(new URL('./zip-worker.js', import.meta.url), { type: 'module' }); } catch { /* fallback below */ }
+  if (!worker) {
+    const z = new ZipWriter();
+    return {
+      inWorker: false,
+      add: async (files) => files.flatMap((f) => z.add(f.name, f.data, f.mtime)),
+      end: async () => z.end(),
+      get count() { return z.count; },
+      close() {},
+    };
+  }
+  let seq = 0, count = 0, failed = null;
+  const pending = new Map();
+  worker.onmessage = ({ data: m }) => {
+    const p = pending.get(m.id);
+    pending.delete(m.id);
+    if (m.error) p.reject(new Error(m.error));
+    else { count = m.count; p.resolve(m.parts); }
+  };
+  worker.onerror = (ev) => {
+    ev.preventDefault();
+    failed = new Error(ev.message || 'The ZIP worker failed.');
+    for (const p of pending.values()) p.reject(failed);
+    pending.clear();
+  };
+  const call = (msg, transfer = []) => {
+    if (failed) return Promise.reject(failed);
+    return new Promise((resolve, reject) => {
+      const id = ++seq;
+      pending.set(id, { resolve, reject });
+      worker.postMessage({ ...msg, id }, transfer);
+    });
+  };
+  return {
+    inWorker: true,
+    add: (files) => call({ type: 'add', files }, transferList(files.map((f) => f.data))),
+    end: () => call({ type: 'end' }),
+    get count() { return count; },
+    close() { worker.terminate(); },
+  };
+}
+
+/** The distinct ArrayBuffers behind `views`, for postMessage's transfer list. */
+export function transferList(views) {
+  const set = new Set();
+  for (const v of views) {
+    if (!v) continue;
+    const b = v instanceof ArrayBuffer ? v : v.buffer;
+    if (b instanceof ArrayBuffer && b.byteLength) set.add(b);
+  }
+  return [...set];
 }

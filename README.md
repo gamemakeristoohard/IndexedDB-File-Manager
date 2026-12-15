@@ -45,7 +45,12 @@ you host next to your games: one folder to copy, one link to add.
 ### 🗂️ A real file manager
 
 - **Upload** files or whole folders, with buttons or drag and drop from the desktop
-- **Download** a file, or any folder or selection as a **ZIP**
+- **Download** a file, or any folder or selection as a **ZIP**, including ZIPs
+  of many gigabytes
+- **Big ZIPs go straight to disk** in Chrome and Edge: pick where to save and
+  the ZIP is written as it's built, so it never has to fit in memory
+- **ZIPs are built in the background**, so the page stays responsive while a
+  large folder is zipped
 - **New folder, rename, delete.** Folders are deleted with everything inside them.
 - **Cut, copy and paste**, or **drag items onto a folder** to move them
 - **Preview** images, audio, video and text, plus a hex view for anything else
@@ -89,6 +94,20 @@ you host next to your games: one folder to copy, one link to add.
 - ⌨️ Full keyboard control
 - 📦 Can be added to the home screen (web app manifest included)
 
+### ✈️ Works offline
+
+- After the first visit, a copy of the page is kept on the device, so it
+  **opens almost instantly** and **works without a connection**. Saves live in
+  the browser anyway, so players can back up and manage them anywhere.
+- When you publish a new version, players get a **Reload** prompt the next time
+  they open the page. There's no version number to bump.
+
+### 🧭 Tells players what their browser can't do
+
+- If the player's browser is missing something the page uses (such as listing
+  databases or saving to disk), a notice says **what won't work and what to do
+  instead**. It shows once, and a link in the sidebar brings it back.
+
 ## 🕹️ What players can do
 
 | | |
@@ -111,7 +130,7 @@ git clone https://github.com/gamemakeristoohard/IndexedDB-File-Manager.git files
 These are the files the page needs:
 
 ```
-index.html  filemanager.html  manifest.json  icon.png  css/  js/
+index.html  filemanager.html  sw.js  manifest.json  icon.png  css/  js/
 ```
 
 No build step, no dependencies, no server code. Any static host works,
@@ -179,9 +198,20 @@ downloaded, backed up as a ZIP, replaced or deleted.
 <details>
 <summary><b>Which browsers does it work in?</b></summary>
 
-It is built for current Chrome, Edge, Firefox and Safari. Listing all databases needs Chrome 71+,
-Safari 14+ or Firefox 126+; in older browsers, open a database by name with the
-form in the sidebar. The page must be served over HTTP(S), not opened from disk.
+It is built for current Chrome, Edge, Firefox and Safari. Everything works in
+Chrome and Edge. Elsewhere, a few extras may be missing, and the page tells the
+player which ones and what to do instead:
+
+| Feature | Without it |
+| --- | --- |
+| Listing databases (Chrome 71+, Safari 14+, Firefox 126+) | Open a database by name with the form in the sidebar |
+| Saving big ZIPs to disk (Chrome, Edge) | ZIPs are built in memory; very large ones may fail |
+| Background ZIP building | The page may pause briefly while zipping |
+| Offline use | The page loads from the network each time |
+| Uploading folders | Upload the files inside them instead |
+| Persistent storage | Back up important saves as ZIPs |
+
+The page must be served over HTTP(S), not opened from disk.
 </details>
 
 <details>
@@ -195,7 +225,9 @@ read, create a new database instead.
 <details>
 <summary><b>Are there limits on ZIP downloads?</b></summary>
 
-ZIPs are stored without compression and can hold up to 4 GB and 65,535 entries.
+ZIPs are stored without compression. They use ZIP64 when needed, so there is
+no limit on the total size or number of files, but each single file must be
+under 4 GB. Without save-to-disk support, the whole ZIP must fit in memory.
 </details>
 
 ## 🧪 Tests
@@ -207,8 +239,9 @@ node tests/run.mjs
 The end-to-end suite runs in headless Chromium (needs
 [Playwright](https://playwright.dev)). The real BrowserFS writes a game sandbox,
 the file manager changes it, and BrowserFS has to read every change back. It
-also covers large folders, ZIP contents, key/value stores and databases created
-by the file manager.
+also covers large folders, ZIP contents, streaming ZIPs to disk, offline loading,
+the missing-feature notice, key/value stores and databases created by the file
+manager.
 
 ## 📁 Project layout
 
@@ -219,7 +252,10 @@ by the file manager.
 | `js/bfs.js` | Reads and writes BrowserFS's file system format |
 | `js/raw.js` | Key/value view for other stores |
 | `js/idb.js` | IndexedDB helpers |
-| `js/zip.js` | ZIP writer for downloads |
+| `js/zip.js` | ZIP writer for downloads, with ZIP64 |
+| `js/zip-worker.js` | Builds ZIPs in the background |
+| `js/features.js` | Checks which browser features are available |
+| `sw.js` | Keeps the page on the device for offline use |
 | `tests/` | End-to-end tests |
 
 ## 🙏 Credits

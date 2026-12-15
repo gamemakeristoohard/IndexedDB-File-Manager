@@ -198,6 +198,70 @@ try {
   const made = await page.evaluate(async () => { await mount('made_here'); return fs().readFileSync('/a.txt', 'utf8'); }).catch((e) => String(e));
   check(made === 'from manager', `BrowserFS mounts a database the file manager created (${made})`);
 
+
+  // 7. ZIPs are built in a worker, and large ones can stream to a file on disk.
+  await page.goto(`${base}/index.html?db=file_sandbox&store=file_sandbox`);
+  await page.waitForSelector('#rows tr[data-path]');
+  check(await page.evaluate(() => window.fileManager.features.find((f) => f.id === 'worker').ok), 'module workers are available for ZIP building');
+  await page.evaluate(() => {
+    window.fileManager.settings.diskZipMin = 1; // treat every ZIP as large
+    window.__written = [];
+    window.showSaveFilePicker = async (opts) => ({
+      name: opts.suggestedName,
+      createWritable: async () => ({
+        write: async (part) => { window.__written.push(new Uint8Array(part instanceof ArrayBuffer ? part : part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength))); },
+        close: async () => { window.__closed = true; },
+        abort: async () => {},
+      }),
+    });
+  });
+  await page.click('#rows tr[data-path]');
+  await page.keyboard.press('Control+a');
+  await page.click('[data-action=download]');
+  await page.click('dialog button:has-text("Choose where to save")');
+  await page.waitForSelector('.toast--ok:has-text("Saved")');
+  const disk = Buffer.from(await page.evaluate(() => {
+    const total = window.__written.reduce((s, p) => s + p.length, 0);
+    const out = new Uint8Array(total); let o = 0;
+    for (const p of window.__written) { out.set(p, o); o += p.length; }
+    return window.__closed ? Array.from(out) : [];
+  }));
+  const eocd = disk.length >= 22 ? disk.readUInt32LE(disk.length - 22) : 0;
+  check(disk.readUInt32LE(0) === 0x04034b50 && eocd === 0x06054b50 && disk.includes(Buffer.from('save449.dat')),
+    `streams a ZIP to a file on disk (${disk.length} bytes written)`);
+
+  // 8. Offline: the service worker serves the page without a connection.
+  const ready = await page.evaluate(async () => { await navigator.serviceWorker.ready; return true; });
+  await page.reload();
+  await page.waitForSelector('#rows tr[data-path]');
+  await page.context().setOffline(true);
+  await page.reload();
+  const offlineRows = await page.waitForSelector('#rows tr[data-path]', { timeout: 5000 }).then(() => true, () => false);
+  await page.context().setOffline(false);
+  check(ready && offlineRows, 'opens and lists files while offline');
+
+  // 9. A browser missing a feature gets a notice once.
+  const otherCtx = await browser.newContext();
+  const other = await otherCtx.newPage();
+  await other.addInitScript(() => { delete IDBFactory.prototype.databases; });
+  await other.goto(`${base}/index.html?db=file_sandbox&store=file_sandbox`);
+  const notice = await other.waitForSelector('dialog[open]:has-text("Listing databases")', { timeout: 5000 }).then(() => true, () => false);
+  check(notice, 'tells the player which features this browser lacks');
+  if (notice) await other.click('dialog button:has-text("Got it")');
+  check(await other.isVisible('#featureNote button'), 'keeps a link to the notice in the sidebar');
+  await other.reload();
+  await other.waitForSelector('.crumbs .tag');
+  await other.waitForTimeout(600);
+  const again = await other.$eval('dialog[open]', (d) => d.textContent).catch(() => '');
+  check(!again, `does not show the same notice again ${again.slice(0, 80)}`);
+  const created = await other.evaluate(() => new Promise((res) => {
+    const r = indexedDB.open('file_sandbox'); let fresh = false;
+    r.onupgradeneeded = () => { fresh = true; r.transaction.abort(); };
+    r.onsuccess = () => { r.result.close(); res(true); };
+    r.onerror = (e) => { e.preventDefault(); res(!fresh); };
+  }));
+  check(!created, 'opening a missing database does not create an empty one (it would break BrowserFS)');
+  await otherCtx.close();
 } catch (e) {
   console.log('FAIL', e.message);
   failures++;
