@@ -1,4 +1,4 @@
-// Keeps a copy of the file manager on the device, so it opens at once on later
+// Keeps a copy of the file explorer on the device, so it opens at once on later
 // visits and works offline (IndexedDB itself is always local).
 //
 // Pages are served from the cache first. After each page load the worker checks
@@ -6,7 +6,7 @@
 // replaces the whole cached set and tells open pages, which offer a reload.
 // No version number needs bumping when the files change.
 
-const CACHE = 'idb-file-manager';
+const CACHE = 'idb-file-explorer';
 const FILES = [
   './', 'index.html', 'filemanager.html', 'manifest.json', 'icon.png',
   'css/filemanager.css',

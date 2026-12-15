@@ -1,4 +1,4 @@
-// End-to-end tests: real BrowserFS and the file manager must read each other's
+// End-to-end tests: real BrowserFS and the file explorer must read each other's
 // data. Run with `node tests/run.mjs` (needs Playwright with Chromium).
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -42,7 +42,7 @@ try {
     await settle();
   });
 
-  // 2. The file manager opens it.
+  // 2. The file explorer opens it.
   await page.goto(`${base}/index.html`);
   await page.waitForSelector('#rows tr');
   const names = async () => page.$$eval('#rows tr', (rs) => rs.map((r) => r.querySelector('.name span').textContent));
@@ -196,7 +196,7 @@ try {
   await page.waitForSelector('.toast--ok:has-text("Uploaded 1")');
   await page.goto(`${base}/tests/fixtures/browserfs.html`);
   const made = await page.evaluate(async () => { await mount('made_here'); return fs().readFileSync('/a.txt', 'utf8'); }).catch((e) => String(e));
-  check(made === 'from manager', `BrowserFS mounts a database the file manager created (${made})`);
+  check(made === 'from manager', `BrowserFS mounts a database the file explorer created (${made})`);
 
 
   // 7. ZIPs are built in a worker, and large ones can stream to a file on disk.
