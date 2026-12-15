@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>BrowserFS fixture</title>
+<script src="browserfs.min.js"></script>
+<script>
+// Mounts a store the way the original file manager and the Sonic 3 AIR web port
+// do, and exposes BrowserFS's fs for the tests.
+window.mount = (storeName) => new Promise((resolve, reject) => {
+  BrowserFS.configure({ fs: 'AsyncMirror', options: { sync: { fs: 'InMemory' }, async: { fs: 'IndexedDB', options: { storeName } } } },
+    (e) => (e ? reject(String(e)) : resolve()));
+});
+window.fs = () => BrowserFS.BFSRequire('fs');
+// AsyncMirror writes to IndexedDB in the background; wait until it settles.
+window.settle = () => new Promise((r) => setTimeout(r, 400));
+</script>

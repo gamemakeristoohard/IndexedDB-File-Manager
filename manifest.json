@@ -1,0 +1,9 @@
+{
+  "name": "IndexedDB File Manager",
+  "short_name": "IDB Files",
+  "start_url": "index.html",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1f74d6",
+  "icons": [{ "src": "icon.png", "sizes": "256x256", "type": "image/png" }]
+}
