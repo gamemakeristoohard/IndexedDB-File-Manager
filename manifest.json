@@ -1,6 +1,6 @@
 {
-  "name": "IndexedDB File Manager",
-  "short_name": "IDB Files",
+  "name": "IndexedDB File Explorer",
+  "short_name": "IDB Explorer",
   "start_url": "index.html",
   "display": "standalone",
   "background_color": "#ffffff",

@@ -283,7 +283,7 @@ async function openTarget(dbName, storeName, { create = false, path = '/' } = {}
   url.searchParams.set('db', dbName);
   url.searchParams.set('store', storeName);
   history.replaceState(null, '', url);
-  document.title = `${storeName} — IndexedDB File Manager`;
+  document.title = `${storeName} — IndexedDB File Explorer`;
 
   try {
     // Opening a database that does not exist would create it, so check first.
@@ -1347,7 +1347,7 @@ function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
   navigator.serviceWorker.addEventListener('message', (ev) => {
     if (ev.data && ev.data.type === 'updated') {
-      toast('A new version of the file manager is ready', {
+      toast('A new version of the file explorer is ready', {
         timeout: 0, detail: 'Reload to use it.', action: { label: 'Reload', run: () => location.reload() },
       });
     }
